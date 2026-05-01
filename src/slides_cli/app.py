@@ -2,14 +2,57 @@
 
 import subprocess
 import os
+import shutil
 from pathlib import Path
 
 from textual.app import App, ComposeResult
-from textual.widgets import Markdown, Header, Footer, Static, Input
+from textual.widgets import Markdown, Static, Input
 from textual.binding import Binding
 from textual.containers import Container, VerticalScroll
 from textual.screen import ModalScreen
 
+
+# ── VS Code discovery (Windows) ──────────────────────────────────────────
+
+def _find_vscode() -> str | None:
+    """Find a usable VS Code command on Windows.
+
+    Returns None when nothing is found.
+    On Windows we need a .cmd / .exe file, *not* the sh wrapper script.
+    """
+
+    # 1) code.cmd on PATH (the only one subprocess can use on Windows)
+    if shutil.which("code.cmd"):
+        return "code.cmd"
+
+    # 2) Well-known install locations
+    candidates: list[str] = []
+
+    local = os.environ.get("LOCALAPPDATA", "")
+    if local:
+        candidates += [
+            Path(local) / R"Programs\Microsoft VS Code\bin\code.cmd",
+            Path(local) / R"Programs\Microsoft VS Code Insiders\bin\code-insiders.cmd",
+        ]
+
+    prog = os.environ.get("ProgramFiles", R"C:\Program Files")
+    candidates += [
+        Path(prog) / R"Microsoft VS Code\bin\code.cmd",
+    ]
+
+    # 3) Also check F: drive (portable / non-standard install)
+    candidates += [
+        Path(R"F:\Microsoft VS Code\bin\code.cmd"),
+    ]
+
+    for p in candidates:
+        if p.exists():
+            return str(p)
+
+    return None
+
+
+# ── Go-to-slide modal ────────────────────────────────────────────────────
 
 class GotoScreen(ModalScreen[int | None]):
     """Modal screen for jumping to a specific slide number."""
@@ -17,13 +60,14 @@ class GotoScreen(ModalScreen[int | None]):
     CSS = """
     GotoScreen {
         align: center middle;
+        background: rgba(0,0,0,0.25);
     }
 
     #goto-dialog {
-        width: 40;
+        width: 36;
         height: auto;
-        border: thick $accent;
-        background: $surface;
+        border: solid #555555;
+        background: #ffffff;
         padding: 1 2;
     }
 
@@ -31,10 +75,13 @@ class GotoScreen(ModalScreen[int | None]):
         width: 100%;
         text-align: center;
         padding-bottom: 1;
+        color: #333333;
     }
 
     #goto-dialog Input {
         width: 100%;
+        background: #eeeeee;
+        color: #111111;
     }
     """
 
@@ -44,8 +91,8 @@ class GotoScreen(ModalScreen[int | None]):
 
     def compose(self) -> ComposeResult:
         with Container(id="goto-dialog"):
-            yield Static(f"跳转到哪一页? (1-{self.max_slide})")
-            yield Input(placeholder=f"输入页码...", id="goto-input")
+            yield Static(f"跳转到哪一页?  (1 – {self.max_slide})")
+            yield Input(placeholder="输入页码后回车 …", id="goto-input")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         try:
@@ -61,53 +108,59 @@ class GotoScreen(ModalScreen[int | None]):
         self.dismiss(None)
 
 
+# ── Main slideshow app ───────────────────────────────────────────────────
+
 class SlideApp(App):
     """Terminal slide presentation app.
 
     Keyboard controls:
         ← → / j k / space — navigate slides
-        e — edit source file in VS Code (or $EDITOR)
-        r — reload file from disk
-        g — jump to slide number
-        q — quit
+        e               — edit source file (VS Code / $EDITOR)
+        r               — reload from disk
+        g               — jump to slide number
+        q               — quit
     """
 
     CSS = """
     Screen {
-        background: #1a1a2e;
+        background: #fcfcfc;
+    }
+
+    Header {
+        display: none;
     }
 
     #slide-container {
-        width: 90%;
+        width: 100%;
         height: 1fr;
-        margin: 1 2;
-        border: thick $primary;
-        background: #16213e;
+        background: #fcfcfc;
     }
 
     #slide-scroll {
         height: 100%;
         overflow-y: auto;
-        padding: 1 3;
+        padding: 1 6 0 6;
     }
 
     Markdown {
         background: transparent;
+        color: #1a1a1a;
     }
 
+    /* ── status bar ── */
     #status {
         dock: bottom;
         height: 1;
-        background: $panel;
-        color: $text-muted;
+        background: #e8e8e8;
+        color: #666666;
         padding: 0 2;
     }
 
     #hint {
         dock: bottom;
         height: 1;
-        background: $surface;
-        color: $text-disabled;
+        background: #f0f0f0;
+        color: #aaaaaa;
         padding: 0 2;
     }
     """
@@ -129,9 +182,14 @@ class SlideApp(App):
         self.file_type = "md"
 
     def on_mount(self) -> None:
-        self.title = f"Slides — {self.filepath.name}"
+        # Force light mode so syntax highlighting uses light-theme colors
+        self.dark = False
+
+        self.title = f"slides — {self.filepath.name}"
         self.load_slides()
         self.show_slide()
+
+    # ── slide loading ─────────────────────────────────────────────────
 
     def load_slides(self) -> None:
         from .parser import parse_file
@@ -144,16 +202,19 @@ class SlideApp(App):
             self.slides = [f"# ⚠ 加载失败\n\n```\n{e}\n```"]
             self.current = 0
 
+    # ── layout ────────────────────────────────────────────────────────
+
     def compose(self) -> ComposeResult:
-        yield Header(show_clock=True)
         with Container(id="slide-container"):
             with VerticalScroll(id="slide-scroll"):
                 yield Markdown("", id="slide-content")
         yield Static("", id="status")
         yield Static(
-            "← → / j k 翻页 | e 编辑 | r 刷新 | g 跳转 | q 退出",
+            "← → 翻页  |  e 编辑  |  r 刷新  |  g 跳转  |  q 退出",
             id="hint",
         )
+
+    # ── slide rendering ───────────────────────────────────────────────
 
     def show_slide(self) -> None:
         if not self.slides:
@@ -163,17 +224,19 @@ class SlideApp(App):
         md = self.query_one("#slide-content", Markdown)
         md.update(slide)
 
-        # Scroll to top
+        # scroll back to top
         scroll = self.query_one("#slide-scroll", VerticalScroll)
         scroll.scroll_home(animate=False)
 
         status = self.query_one("#status", Static)
         total = len(self.slides)
-        pct = round((self.current + 1) / total * 100) if total > 0 else 100
+        pct = round((self.current + 1) / total * 100) if total else 100
         filename = self.filepath.name
         status.update(
-            f"  [{self.current + 1}/{total}]  {filename}  ({pct}%)"
+            f"  [{self.current + 1} / {total}]    {filename}    {pct}%"
         )
+
+    # ── actions ───────────────────────────────────────────────────────
 
     def action_next_slide(self) -> None:
         if self.current < len(self.slides) - 1:
@@ -191,17 +254,28 @@ class SlideApp(App):
         self.notify("✅ 已刷新", timeout=2)
 
     def action_edit(self) -> None:
-        editor = os.environ.get("EDITOR", os.environ.get("VISUAL", "code"))
-        try:
-            if editor in ("code", "code.cmd") or editor.endswith(
-                ("code", "code.cmd")
-            ):
-                subprocess.run(
-                    [editor, "--wait", str(self.filepath)], check=True
-                )
-            else:
-                subprocess.run([editor, str(self.filepath)], check=True)
+        editor = os.environ.get("EDITOR") or os.environ.get("VISUAL")
+        if not editor:
+            editor = _find_vscode()
+        if not editor:
+            self.notify(
+                "❌ 找不到编辑器 — 请安装 VS Code 或设置 $EDITOR",
+                severity="error",
+                timeout=6,
+            )
+            return
 
+        try:
+            cmd = [editor]
+            # `--wait` works with VS Code and most GUI editors
+            if any(
+                kw in editor.lower()
+                for kw in ("code", "code.cmd", "code-insiders")
+            ):
+                cmd.append("--wait")
+            cmd.append(str(self.filepath))
+
+            subprocess.run(cmd, check=True)
             self.load_slides()
             self.show_slide()
             self.notify("✅ 文件已更新", timeout=2)
