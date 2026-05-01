@@ -8,20 +8,17 @@
 
 ```bash
 cd slides-cli
-uv pip install -e .
+uv tool install .
+uv tool update-shell   # 把 slides 命令加到 PATH
 ```
+
+装完后在任何目录都能直接用 `slides`。
 
 ## 使用
 
 ```bash
-# 播放幻灯片
-slides show talk.md
-
-# 或者用 uv run（不需要装到系统 PATH）
-uv run slides show talk.md
-
-# 支持 HTML 文件（自动转 Markdown）
-slides show index.html
+slides show talk.md          # 播放 Markdown 幻灯片
+slides show index.html       # 也支持 HTML（自动转 Markdown）
 ```
 
 ## 快捷键
