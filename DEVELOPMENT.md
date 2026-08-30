@@ -12,7 +12,7 @@
 | Markdown 渲染 | Rich (Textual 内置) | 标题、表格、代码高亮全部支持 |
 | HTML 转换 | html2text | 将 HTML 还原为 Markdown，复用 Markdown 渲染管线 |
 | 包管理 | uv | 快，现代 Python 包管理工具 |
-| 编辑器集成 | VS Code `--wait` | 阻塞等待编辑器关闭后自动重渲染 |
+| 编辑器集成 | watchfiles | 非阻塞打开编辑器，监听保存事件实时重渲染 |
 
 ## 开发流程
 
@@ -37,9 +37,13 @@ src/slides_cli/
 ### 3. 分页策略
 
 **Markdown 文件：**
-1. 优先按 `\n---\n` 切页（显式水平线分隔）
+1. 优先按独立成行的 `---` 切页（显式水平线分隔）
 2. 没有则按 `## ` 切页（二级标题作为幻灯片边界）
 3. 再没有就把整个文件当一页
+4. 代码块（``` / ~~~ 围栏）内的 `---` 和 `## ` 不参与分页
+
+**文件读取：**
+按 UTF-8（含 BOM）→ GB18030（GBK/GB2312 超集）顺序解码，失败时用替换字符兜底，GBK 编码的中文文件也能正常打开。
 
 **HTML 文件：**
 1. 先按 `<hr>` 切页（替换为 `\n---\n`）
@@ -71,9 +75,10 @@ q            退出
 按 `e` 执行：
 1. 检查 `$EDITOR` / `$VISUAL` 环境变量
 2. 回退到 `_find_vscode()` 自动搜索 VS Code 安装路径
-3. 对 VS Code 使用 `code.cmd --wait <file>` 阻塞等待（Windows 必须用 `.cmd` 后缀）
-4. 编辑器关闭后调用 `load_slides()` + `show_slide()` 刷新
-5. 用 `self.notify()` 显示结果
+3. 用 `Popen` 非阻塞启动编辑器（不再 `--wait` 阻塞 TUI），编辑与预览并行
+4. 后台 worker 用 watchfiles 监听源文件所在目录，过滤出本文件的保存事件，去抖 250ms 后重新解析并刷新当前页
+5. 解析失败（文件写到一半）自动重试一次，仍失败则保持旧内容，可用 `r` 手动刷新
+6. 编辑器已打开时重复按 `e` 不会重复启动
 
 ## 遇到的问题
 
@@ -124,10 +129,10 @@ q            退出
 **原因：** MSYS2/MinGW 环境下的 `code` 是一个 sh 脚本（`#!/usr/bin/env sh`），只能被 bash 执行。Python `subprocess.run()` 在 Windows 上无法直接运行 sh 脚本。需要调用同目录下的 `code.cmd`（Windows 批处理版本）。
 
 **解决：** 编写 `_find_vscode()` 函数，优先级：
-1. `shutil.which("code.cmd")` — PATH 中的 Windows 可执行版本
-2. `%LOCALAPPDATA%\Programs\Microsoft VS Code\bin\code.cmd`
-3. `%ProgramFiles%\Microsoft VS Code\bin\code.cmd`
-4. `F:\Microsoft VS Code\bin\code.cmd`（非标准安装路径）
+1. `shutil.which("code.cmd")` / `shutil.which("code")` — PATH 中的 Windows 可执行版本
+2. `%LOCALAPPDATA%\Programs\Microsoft VS Code\bin\code.cmd`（含 Insiders 版）
+3. `%ProgramFiles%` / `%ProgramFiles(x86)%` 下的安装路径
+4. 找不到则返回 None，由调用方提示设置 `$EDITOR`（便携版安装路径无法穷举，不做硬编码）
 
 ## 学到了什么
 

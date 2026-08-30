@@ -10,10 +10,21 @@ requires-python = ">=3.13"
 dependencies = [
     "html2text>=2025.4.15",
     "textual>=8.2.5",
+    "watchfiles>=1.2.0",
 ]
 
 [project.scripts]
 slides = "slides_cli.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=1.4.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [build-system]
 requires = ["uv_build>=0.9.21,<0.10.0"]
